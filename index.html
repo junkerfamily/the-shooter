@@ -176,7 +176,8 @@ const cv=$('#cv'),ctx=cv.getContext('2d');
 const bg=document.createElement('canvas'),bx=bg.getContext('2d');
 
 /* ---------- settings ---------- */
-const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short'};
+const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short',dir:'pull'};
+const DIRS=[['pull','Pull back (drag down)'],['push','Push to the hoop (drag up)']];
 const FIELDS=[
   ['spin','spinDelay','Spin starts after','ms',0,1000,10],
   ['spin','spinBuild','Time from there to full spin','ms',500,6000,50],
@@ -451,9 +452,9 @@ function drawBall(c){
 /* ---------- shot model ---------- */
 function holdSpin(ms){return ms<=cfg.spinDelay?0:cfg.spinMax*clamp((ms-cfg.spinDelay)/cfg.spinBuild,0,1)}
 function aimVals(){
-  const dx=aim.x-aim.x0,dy=aim.y-aim.y0,full=cfg.dragFull/100*H;
+  const push=cfg.dir==='push',dx=aim.x-aim.x0,dy=push?aim.y0-aim.y:aim.y-aim.y0,full=cfg.dragFull/100*H;
   const power=clamp(dy/full,0,1);
-  const ang=dy>4?clamp(Math.atan2(-dx,dy),-1.05,1.05):0;
+  const ang=dy>4?clamp(Math.atan2(push?dx:-dx,dy),-1.05,1.05):0;
   return {power,ang,yaw:ang*cfg.aimSens,spin:holdSpin(performance.now()-aim.t0),dx,dy};
 }
 function launchState(power,yaw,spin,random){
@@ -694,7 +695,7 @@ const release=e=>{
   if(!aim||e.pointerId!==aim.id)return;
   const a=aimVals();aim=null;
   if(e.type==='pointercancel')return;
-  if(a.power<.04){banner('Drag down to shoot','Pull further back to add power',false);return}
+  if(a.power<.04){const push=cfg.dir==='push';banner(push?'Drag up to shoot':'Drag down to shoot',push?'Push further toward the hoop for more power':'Pull further back to add power',false);return}
   shoot(a);
 };
 cv.addEventListener('pointerup',release);
@@ -714,12 +715,13 @@ const fmt=(v,st)=>st<1?(+v).toFixed(st<.1?2:st<1?(String(st).split('.')[1]||'').
 let cfgTab='spin';
 function renderCfg(){
   const rows=FIELDS.filter(f=>f[0]===cfgTab).map(([t,k,l,u,mn,mx,st,help])=>`<div class="f"><label for="c-${k}">${l}</label><output id="o-${k}">${fmt(cfg[k],st)}${u?' '+u:''}</output><input type="range" id="c-${k}" min="${mn}" max="${mx}" step="${st}" value="${cfg[k]}">${help?`<small>${help}</small>`:''}</div>`).join('');
-  const guide=cfgTab==='aim'?`<div class="f"><label for="c-guide">Aim guide</label><select id="c-guide">${GUIDES.map(([v,l])=>`<option value="${v}"${cfg.guide===v?' selected':''}>${l}</option>`).join('')}</select><small>Dots that show the start of the arc while you drag.</small></div>`:'';
+  const dirSel=cfgTab==='aim'?`<div class="f"><label for="c-dir">Shot direction</label><select id="c-dir">${DIRS.map(([v,l])=>`<option value="${v}"${cfg.dir===v?' selected':''}>${l}</option>`).join('')}</select><small>Pull back like a slingshot, or push the ball up toward the hoop.</small></div>`:'';
+  const guide=cfgTab==='aim'?dirSel+`<div class="f"><label for="c-guide">Aim guide</label><select id="c-guide">${GUIDES.map(([v,l])=>`<option value="${v}"${cfg.guide===v?' selected':''}>${l}</option>`).join('')}</select><small>Dots that show the start of the arc while you drag.</small></div>`:'';
   $('#fields').innerHTML=rows+guide+'<p class="note" id="cnote"></p>';
   $('#fields').scrollTop=0;
   document.querySelectorAll('.nbt button').forEach(b=>{b.classList.toggle('on',b.dataset.t===cfgTab);b.setAttribute('aria-selected',b.dataset.t===cfgTab)});
   FIELDS.filter(f=>f[0]===cfgTab).forEach(([t,k,l,u,mn,mx,st])=>{$('#c-'+k).oninput=e=>{cfg[k]=+e.target.value;cfgChanged()}});
-  if(cfgTab==='aim')$('#c-guide').onchange=e=>{cfg.guide=e.target.value;cfgChanged()};
+  if(cfgTab==='aim'){$('#c-guide').onchange=e=>{cfg.guide=e.target.value;cfgChanged()};$('#c-dir').onchange=e=>{cfg.dir=e.target.value;cfgChanged()}}
   cfgChanged();
 }
 function needPower(d){
@@ -741,8 +743,9 @@ function cfgChanged(){
       n.innerHTML=`With these numbers a free throw needs ${t(a)} power and a three-pointer ${t(b)}.`}
     if(cfgTab==='aim')n.innerHTML=`At <b>${cfg.aimSens.toFixed(2)}</b>, tilting the arrow 10° turns the shot ${(cfg.aimSens*10).toFixed(1)}°. A free throw goes in within about ±3° of dead center.`;
   }
-  sizeSweet();
+  sizeSweet();setHint();
 }
+function setHint(){$('#hint').textContent=cfg.dir==='push'?'Press anywhere and push up toward the hoop. The arrow aims, the push sets power, and holding longer before you let go adds backspin.':'Press anywhere and drag down. The arrow aims, the pull sets power, and holding longer before you let go adds backspin.'}
 function sizeSweet(){const s=$('#sw');s.style.bottom=clamp(cfg.sweetMin/cfg.spinMax,0,1)*100+'%';s.style.height=clamp((cfg.sweetMax-cfg.sweetMin)/cfg.spinMax,0,1)*100+'%'}
 function closeCfg(){$('#cfg').hidden=true}
 document.querySelectorAll('.nbt button').forEach(b=>b.onclick=()=>{cfgTab=b.dataset.t;renderCfg()});
@@ -773,7 +776,7 @@ function drawAim(c){
   c.fillStyle='rgba(255,255,255,.5)';c.beginPath();c.arc(aim.x0-r.left,aim.y0-r.top,5,0,7);c.fill();
   }
   if(a.dy<=4)return;
-  const ux=-Math.sin(a.ang),uy=-Math.cos(a.ang),rad=BR*F/P[2];
+  const ux=Math.sin(a.ang),uy=-Math.cos(a.ang),rad=BR*F/P[2];
   const L=rad*1.2+a.power*H*.22,sx=P[0]+ux*rad*1.15,sy=P[1]+uy*rad*1.15,ex=sx+ux*L,ey=sy+uy*L;
   const col=a.cpu?'#8fb0ff':a.power>.97?'#ff3b2a':a.power>.7?'#ff8a3a':'#ffd2a1';
   c.strokeStyle=col;c.fillStyle=col;c.lineWidth=6;c.lineCap='round';
@@ -820,7 +823,7 @@ function resize(){
 const ro=new ResizeObserver(resize);ro.observe($('#stage'));
 
 function start(data){
-  sizeSweet();resize();
+  sizeSweet();setHint();resize();
   newRound(data&&MODES[data.mode]?data.mode:'ft');
   const saved=data&&Array.isArray(data.shots)?data.shots.filter(s=>s&&typeof s.made==='boolean').slice(0,9):[];
   if(saved.length){shots=saved;idx=saved.length;resetBall();renderScore()}
