@@ -204,7 +204,7 @@ const cv=$('#cv'),ctx=cv.getContext('2d');
 const bg=document.createElement('canvas'),bx=bg.getContext('2d');
 
 /* ---------- settings ---------- */
-const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short',dir:'pull',kidCone:15};
+const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short',dir:'pull',kidCone:15,kidPow:12};
 const DIRS=[['pull','Pull back (drag down)'],['push','Push to the hoop (drag up)']];
 const FIELDS=[
   ['spin','spinDelay','Spin starts after','ms',0,1000,10],
@@ -219,7 +219,8 @@ const FIELDS=[
   ['power','vMax','Ball speed at full power','m/s',7,15,0.1],
   ['power','launch','Launch angle','°',35,70,1],
   ['aim','aimSens','Aim sensitivity','',0.1,1.2,0.05,'How far the shot turns for each degree you tilt the arrow.'],
-  ['aim','kidCone','"I can do it!" aim help','°',0,45,1,'In the easy mode, a push within this many degrees of straight at the hoop goes in. Farther off, the shot goes where it was pushed and misses.']
+  ['aim','kidCone','"I can do it!" aim help','°',0,45,1,'In the easy mode, a push within this many degrees of straight at the hoop goes in. Farther off, the shot goes where it was pushed and misses.'],
+  ['power','kidPow','"I can do it!" power help','%',0,30,1,'In the easy mode, the length of the push sets the power like a normal shot. Within this much of the perfect power it goes in; too short or too long misses. The arrow turns yellow when both aim and power are right.']
 ];
 const GUIDES=[['off','Off'],['short','Short'],['full','Full arc']];
 const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v&&typeof v==='object'?{...d,...v}:{...d}}catch(e){return {...d}}};
@@ -262,7 +263,7 @@ const LEVELS={
   allstar:{name:'All-Star',p:.009,y:.011,s:.25,desc:'Makes about nine in ten free throws and seven in ten threes.'}
 };
 let vs=false,turn='you',cpu=[],cpuAim=null;
-let kidLastOff=0,helper=false,kid=load('shooter.kid',{on:false,made:0}),kidPower=null;
+let kidLastOff=0,kidLastPow=0,helper=false,kid=load('shooter.kid',{on:false,made:0}),kidPower=null;
 const PRAISE=['Great job!','High five!','Swish!','You did it!','Awesome!','Nice shot!','Way to go!','Super!','Wow!','Yes!'];
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const saveKid=()=>save('shooter.kid',kid);
@@ -532,7 +533,7 @@ function startCpu(){
   cpuAim={t0:performance.now()+600,dur:Math.max(950,hold),plan};state='cpu';
 }
 function curAim(){
-  if(aim&&helper){const l=Math.hypot(aim.x-aim.x0,aim.y-aim.y0),ang=kidAng();return {power:.25+.6*clamp(l/(cfg.dragFull/100*H),0,1),ang,yaw:0,spin:0,dy:5+l,kid:true,on:!kidOff(ang)}}
+  if(aim&&helper){const l=Math.hypot(aim.x-aim.x0,aim.y-aim.y0),ang=kidAng(),p=kidLen(l);return {power:p,ang,yaw:0,spin:0,dy:5+l,kid:true,on:!kidOff(ang)&&!kidPowOff(p)}}
   if(aim)return aimVals();
   if(!cpuAim)return null;
   const e=performance.now()-cpuAim.t0;if(e<0)return null;
@@ -657,15 +658,17 @@ function endMatch(){
   $('#end').hidden=false;snd('horn');renderScore();
 }
 function kidAng(){return Math.atan2(aim.x-aim.x0,aim.y0-aim.y)}
+function kidLen(l){return clamp(l/(cfg.dragFull/100*H),0,1)}
+function kidPerfect(){if(kidPower==null){let lo=0,hi=1;for(let i=0;i<22;i++){const m=(lo+hi)/2;crossAt(m,2.2)<0?lo=m:hi=m}kidPower=(lo+hi)/2}return kidPower}
+function kidPowOff(p){const d=p-kidPerfect();return Math.sign(d)*Math.max(0,Math.abs(d)-cfg.kidPow/100)}
 function kidOff(ang){return Math.sign(ang)*Math.max(0,Math.abs(ang)-cfg.kidCone*Math.PI/180)}
-function helperShot(ang){
-  if(kidPower==null){let lo=0,hi=1;for(let i=0;i<22;i++){const m=(lo+hi)/2;crossAt(m,2.2)<0?lo=m:hi=m}kidPower=(lo+hi)/2}
-  kidLastOff=kidOff(ang);
-  return {power:kidPower,yaw:clamp(kidLastOff*cfg.aimSens,-1.2,1.2),spin:2.2};
+function helperShot(ang,pow){
+  kidLastOff=kidOff(ang);kidLastPow=kidPowOff(pow);
+  return {power:clamp(kidPerfect()+kidLastPow,0,1),yaw:clamp(kidLastOff*cfg.aimSens,-1.2,1.2),spin:2.2};
 }
 function helperDone(ok){
   if(ok){kid.made=Math.min(10,kid.made+1);saveKid();banner(PRAISE[Math.floor(Math.random()*PRAISE.length)],`⭐ ${kid.made} of 10`,true);snd('yay')}
-  else{const o=kidLastOff,deg=Math.abs(o)*180/Math.PI;banner(deg>60?'Way off!':'Missed',deg>100?'Wrong way! Push it up to the hoop.':o?`Too far ${o<0?'left':'right'}. Push it straight at the hoop.`:'Try again!',false)}
+  else{const o=kidLastOff,deg=Math.abs(o)*180/Math.PI;banner(deg>60?'Way off!':'Missed',deg>100?'Wrong way! Push it up to the hoop.':o?`Too far ${o<0?'left':'right'}. Push it straight at the hoop.`:kidLastPow<0?'Too short. Push a little farther.':kidLastPow>0?'Too long. Push a little less.':'Try again!',false)}
   renderScore();clearTimeout(timer);
   timer=setTimeout(()=>{if(kid.made>=10)helperWin();else{resetBall();state='ready';renderScore()}},ok?1700:1200);
 }
@@ -702,7 +705,7 @@ function newRound(m){
 function renderScore(){
   if(helper){
     $('#hs').textContent=`⭐ ${kid.made} of 10`;
-    $('#hint').textContent='Put your finger on the ball and push it up to the hoop!';
+    $('#hint').textContent='Put your finger on the ball and push it up to the hoop. Let go when the arrow is yellow!';
     $('#hint').classList.toggle('off',state!=='ready'||!!aim);
     return;
   }
@@ -759,10 +762,10 @@ cv.addEventListener('pointermove',e=>{if(aim&&e.pointerId===aim.id){aim.x=e.clie
 const release=e=>{
   if(!aim||e.pointerId!==aim.id)return;
   if(helper){
-    const l=Math.hypot(aim.x-aim.x0,aim.y-aim.y0),ang=kidAng();aim=null;
+    const l=Math.hypot(aim.x-aim.x0,aim.y-aim.y0),ang=kidAng(),pow=kidLen(l);aim=null;
     if(e.type==='pointercancel'){renderScore();return}
     if(l<25){banner('Push it up!','Slide your finger up to the hoop',true);renderScore();return}
-    shoot(helperShot(ang));return;
+    shoot(helperShot(ang,pow));return;
   }
   const a=aimVals();aim=null;
   if(e.type==='pointercancel')return;
@@ -815,6 +818,7 @@ function needPower(d){
   return p<0||p>1?null:Math.round(Math.pow(p,1/cfg.powerCurve)*100);
 }
 function cfgChanged(){
+  kidPower=null;
   if(cfg.sweetMax<cfg.sweetMin+.1)cfg.sweetMax=+(cfg.sweetMin+.1).toFixed(1);
   if(cfg.vMax<cfg.vMin+1)cfg.vMax=cfg.vMin+1;
   save('shooter.cfg',cfg);
