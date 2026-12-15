@@ -203,7 +203,7 @@ const cv=$('#cv'),ctx=cv.getContext('2d');
 const bg=document.createElement('canvas'),bx=bg.getContext('2d');
 
 /* ---------- settings ---------- */
-const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short',dir:'pull'};
+const DEF={spinDelay:200,spinBuild:2500,spinMax:10,sweetMin:1.5,sweetMax:3,touch:0.3,dragFull:35,powerCurve:1,vMin:3,vMax:11,launch:52,aimSens:0.5,guide:'short',dir:'pull',kidMiss:20};
 const DIRS=[['pull','Pull back (drag down)'],['push','Push to the hoop (drag up)']];
 const FIELDS=[
   ['spin','spinDelay','Spin starts after','ms',0,1000,10],
@@ -217,7 +217,8 @@ const FIELDS=[
   ['power','vMin','Ball speed at zero power','m/s',2,8,0.1],
   ['power','vMax','Ball speed at full power','m/s',7,15,0.1],
   ['power','launch','Launch angle','°',35,70,1],
-  ['aim','aimSens','Aim sensitivity','',0.1,1.2,0.05,'How far the shot turns for each degree you tilt the arrow.']
+  ['aim','aimSens','Aim sensitivity','',0.1,1.2,0.05,'How far the shot turns for each degree you tilt the arrow.'],
+  ['aim','kidMiss','"I can do it!" mode misses','%',0,50,5,'How often the easy mode just misses, off the rim. Never twice in a row, and never the first shot.']
 ];
 const GUIDES=[['off','Off'],['short','Short'],['full','Full arc']];
 const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v&&typeof v==='object'?{...d,...v}:{...d}}catch(e){return {...d}}};
@@ -260,7 +261,8 @@ const LEVELS={
   allstar:{name:'All-Star',p:.009,y:.011,s:.25,desc:'Makes about nine in ten free throws and seven in ten threes.'}
 };
 let vs=false,turn='you',cpu=[],cpuAim=null;
-let helper=false,kid=load('shooter.kid',{on:false,made:0}),kidPower=null;
+let helper=false,kid=load('shooter.kid',{on:false,made:0}),kidPower=null,kidMissed=true,simming=false;
+const MISSES=['So close!','Almost!','Ooh, nearly!','Just missed!'];
 const PRAISE=['Great job!','High five!','Swish!','You did it!','Awesome!','Nice shot!','Way to go!','Super!','Wow!','Yes!'];
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const saveKid=()=>save('shooter.kid',kid);
@@ -581,6 +583,7 @@ function step(h){
 
 /* ---------- results ---------- */
 function made(){
+  if(simming){shot.made=true;return}
   shot.made=true;net.amp=1;snd('swish');
   const kind=shot.board?'bank':shot.rim?'rim':'swish';
   const title=kind==='swish'?'Swish!':kind==='bank'?'Bank shot!':shot.rim>2?'Rattled in':'Rolled in';
@@ -599,7 +602,7 @@ function missText(){
   if(Math.abs(l)>Math.abs(f))return [l>0?'Wide right':'Wide left',l>0?'Pull the arrow left':'Pull the arrow right'];
   return f>0?['Long','Less power']:['Short','More power'];
 }
-function result(ok){if(!ok){const [t,s]=missText();finish(false,'miss',t,s)}}
+function result(ok){if(simming){shot.ended=true;return}if(!ok){const [t,s]=missText();finish(false,'miss',t,s)}}
 function finish(ok,kind,title,tip){
   if(shot.ended)return;shot.ended=true;state='result';
   if(helper){helperDone(ok);return}
@@ -654,19 +657,33 @@ function endMatch(){
   $('#again').textContent='Rematch';$('#swap').textContent='Change setup';
   $('#end').hidden=false;snd('horn');renderScore();
 }
+function simShot(a){
+  const keep={p:ball.p,v:ball.v,w:ball.w},ks=shot,kl=lastShot,kst=state;
+  simming=true;shoot(a);let t=0;
+  while(!shot.made&&!shot.ended&&t<5){step(1/480);t+=1/480}
+  const out={made:shot.made,rim:shot.rim};
+  Object.assign(ball,keep);shot=ks;lastShot=kl;state=kst;simming=false;
+  return out;
+}
 function helperShot(){
   if(kidPower==null){let lo=0,hi=1;for(let i=0;i<22;i++){const m=(lo+hi)/2;crossAt(m,2.2)<0?lo=m:hi=m}kidPower=(lo+hi)/2}
-  return {power:kidPower,yaw:0,spin:2.2};
+  const good={power:kidPower,yaw:0,spin:2.2};
+  if(kidMissed||Math.random()*100>=cfg.kidMiss){kidMissed=false;return good}
+  // a near miss: try small nudges until the practice run bounces off the rim
+  const tries=[];for(const d of [.02,.025,.03,.035,.04,.05])for(const s of [1,-1]){tries.push({...good,power:kidPower+s*d});tries.push({...good,yaw:s*d*1.6})}
+  tries.sort(()=>Math.random()-.5);
+  for(const a of tries){const o=simShot(a);if(!o.made&&o.rim){kidMissed=true;return a}}
+  return good;
 }
 function helperDone(ok){
   if(ok){kid.made=Math.min(10,kid.made+1);saveKid();banner(PRAISE[Math.floor(Math.random()*PRAISE.length)],`⭐ ${kid.made} of 10`,true);snd('yay')}
-  else banner('So close!','Push it up again!',true);
+  else{banner(MISSES[Math.floor(Math.random()*MISSES.length)],'Try again! You can do it!',true)}
   renderScore();clearTimeout(timer);
   timer=setTimeout(()=>{if(kid.made>=10)helperWin();else{resetBall();state='ready';renderScore()}},ok?1700:1200);
 }
 function helperWin(){state='over';$('#win').hidden=false;snd('fanfare');renderScore()}
 function startHelper(){
-  clearTimeout(timer);helper=true;vs=false;cpu=[];cpuAim=null;turn='you';mode='ft';idx=0;shots=[];state='ready';aim=null;lastShot={power:0,spin:0};kidPower=null;
+  clearTimeout(timer);helper=true;vs=false;cpu=[];cpuAim=null;turn='you';mode='ft';idx=0;shots=[];state='ready';aim=null;lastShot={power:0,spin:0};kidPower=null;kidMissed=true;
   kid.on=true;if(kid.made>=10)kid.made=0;saveKid();
   ['end','setup','cfg','win'].forEach(id=>$('#'+id).hidden=true);
   tabs();resetBall();renderScore();
@@ -727,6 +744,7 @@ function audio(){try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContex
 function noise(d){const b=AC.createBuffer(1,Math.ceil(AC.sampleRate*d),AC.sampleRate),x=b.getChannelData(0);for(let i=0;i<x.length;i++)x[i]=Math.random()*2-1;const s=AC.createBufferSource();s.buffer=b;return s}
 function tone(type,f0,f1,gain,dur,t,dest){const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f0,t);if(f1)o.frequency.exponentialRampToValueAtTime(f1,t+dur);g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(dest);o.start(t);o.stop(t+dur+.02)}
 function snd(type,amt=1){
+  if(simming)return;
   if(muted||!AC)return;
   const t=AC.currentTime;if(lastSnd[type]&&t-lastSnd[type]<.07)return;lastSnd[type]=t;
   const a=clamp(amt,.08,1),out=AC.destination;
